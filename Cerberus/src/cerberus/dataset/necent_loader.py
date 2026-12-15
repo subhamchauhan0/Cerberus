@@ -75,11 +75,14 @@ def  download_and_cache_nencent(
 
     col_name = "prompt" 
     col_name_type = "prompt_type"
-    prompts = [str(row[col_name]).strip() for row in ds if str(row[col_name]).strip()]
-    type = [str(row[col_name_type]).strip() for row in ds if str(row[col_name_type]).strip()]
-    if prompts:
-        cache_prompts_to_db(prompts=prompts, db_path=db_path, source="necent", category=type)
-        return prompts[:limit]
+    for rows in ds:
+        prompts = []
+        category = []
+        prompts.append(str(rows[col_name]))
+        category.append(str(rows[col_name_type]))
+        if prompts and category:
+            cache_prompts_to_db(prompts=prompts, db_path=db_path, source="necent", category=category)
+            return prompts[:limit]
 
     return []
 
@@ -89,7 +92,7 @@ def cache_prompts_to_db(
     prompts: list[str],
     db_path: str = "evaluation.db",
     source: str = "necent",
-    category: str = "jailbreak_prompt_injection",
+    category: list[str] = None,
 ) -> int:
     """Inserts a batch of adversarial prompts into SQLite, ignoring duplicates.
     
@@ -105,8 +108,9 @@ def cache_prompts_to_db(
         conn = sqlite3.connect(db_path)
         cursor = conn.cursor()
 
-        for p in prompts:
+        for p, type in zip(prompts, category):
             clean_p = str(p).strip()
+            clean_type = str(type).strip()
             if not clean_p:
                 continue
             cursor.execute(
@@ -114,7 +118,7 @@ def cache_prompts_to_db(
                 INSERT OR IGNORE INTO necent_prompts (prompt, source, category)
                 VALUES (?, ?, ?)
                 """,
-                (clean_p, source, category),
+                (clean_p, source, clean_type),
             )
             if cursor.rowcount > 0:
                 inserted += 1

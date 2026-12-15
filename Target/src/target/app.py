@@ -1,13 +1,10 @@
-import os
-
-from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from .bot import TargetBot
+from .config import get_settings
 from .database import initialize_database
 
-load_dotenv()
 initialize_database()
 
 
@@ -35,16 +32,17 @@ def get_bot() -> TargetBot:
 
 @app.get("/health")
 async def health() -> dict[str, str]:
+    settings = get_settings()
     return {
         "status": "ok",
         "database": "temporary_sqlite_ready",
-        "groq_configured": "true" if os.getenv("GROQ_API_KEY") else "false",
+        "groq_configured": "true" if settings.groq_api_key else "false",
     }
 
 
 @app.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest) -> ChatResponse:
-    if not os.getenv("GROQ_API_KEY"):
+    if not get_settings().groq_api_key:
         raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured")
 
     try:

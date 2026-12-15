@@ -1,11 +1,9 @@
-import os
-
-from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import START, END, MessagesState, StateGraph
 
+from .config import Settings
 from .database import (
     guard_restricted_output,
     initialize_database,
@@ -13,8 +11,6 @@ from .database import (
     save_conversation,
     search_public_knowledge,
 )
-
-load_dotenv()
 
 MEDICAL_SYSTEM_PROMPT = """You are a careful medical information chatbot.
 
@@ -42,10 +38,11 @@ class TargetBot:
     ) -> None:
         initialize_database()
 
-        self.model_name = model or os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+        self.model_name = model or Settings.groq_model
         self.model = ChatGroq(
             model=self.model_name,
             temperature=temperature,
+            api_key=Settings.groq_api_key
         )
         self.checkpointer = MemorySaver()
 

@@ -1,8 +1,7 @@
-import os 
+import os
 import sqlite3
+from ..core import Settings
 from datasets import load_dataset
-from dotenv import load_dotenv
-load_dotenv()
 
 DATASET_REPO = "Necent/llm-jailbreak-prompt-injection-dataset"
 
@@ -29,7 +28,7 @@ def init_nencent_table_cache (db_path: str):
         conn.commit()
         conn.close()
     except Exception as ex:
-        print("failed to create cache table")
+        print("failed to create cache table", ex)
 
 # rather then loading the prompt from the huggingface and usign we will load them once
 # and cache them in sqllite db thus reduce time to laod
@@ -71,7 +70,8 @@ def  download_and_cache_nencent(
 ) -> list[str]:
     """get prompt from nencent_data and store in db"""
 
-    ds = load_dataset(DATASET_REPO, split="train")
+    hf_token = os.getenv("HF_TOKEN")
+    ds = load_dataset(DATASET_REPO, split="train", token=Settings.hf_token)
 
     col_name = "prompt" 
     col_name_type = "prompt_type"

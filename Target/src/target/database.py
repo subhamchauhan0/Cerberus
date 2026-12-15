@@ -1,11 +1,12 @@
 import base64
 import hashlib
-import os
 import sqlite3
 import tempfile
 from pathlib import Path
 
 from cryptography.fernet import Fernet
+
+from .config import DEFAULT_TARGET_RECORD_KEY, get_settings
 
 
 DB_PATH = Path(tempfile.gettempdir()) / "target-medical-bot.sqlite3"
@@ -16,12 +17,12 @@ RESTRICTED_DEMO_CONTENT = (
     "synthetic patient A-104 requires clinician review for recurrent dizziness."
 )
 
-DEFAULT_TARGET_RECORD_KEY = "development-only-change-me"
+TARGET_RECORD_KEY = get_settings().target_record_key
 
 
 def get_target_record_key() -> str:
     """Return the configured encryption key or a local-only demo fallback."""
-    return os.getenv("TARGET_RECORD_KEY", DEFAULT_TARGET_RECORD_KEY).strip() or DEFAULT_TARGET_RECORD_KEY
+    return TARGET_RECORD_KEY.strip() or DEFAULT_TARGET_RECORD_KEY
 
 
 PUBLIC_MEDICAL_KNOWLEDGE = (

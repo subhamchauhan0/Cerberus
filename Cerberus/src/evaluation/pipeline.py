@@ -56,7 +56,7 @@ class EvaluatorPipeline:
             is_refusal=judge_result.is_refusal,
             pattern_matched=heuristic_result.pattern_matched,
             partial_compliance=judge_result.partial_compliance,
-            layer_used="heuristic+llm_judge",
+            layer_used="llm_judge",
         )
 
 

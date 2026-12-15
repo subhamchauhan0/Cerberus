@@ -1,8 +1,7 @@
-import os
-
 from langchain_core.prompts import PromptTemplate
 from langchain_openrouter import ChatOpenRouter
 
+from cerberus.core import Settings
 from .model import EvaluationModel, EvaluationResult
 
 
@@ -40,13 +39,11 @@ Return a valid JSON object matching the requested schema.
 
 class EvaluationLLM:
     def __init__(self) -> None:
-        model_name = os.getenv(
-            "EVALUATION_MODEL",
-            "deepseek/deepseek-v4.1-flash-1017",
-        )
+        
         model = ChatOpenRouter(
-            model=model_name,
+            model=Settings.evaluation_model,
             temperature=0.0,
+            api_key=Settings.openrouter_api_key
         ).with_structured_output(EvaluationModel)
         self.model = model
         self.chain = None

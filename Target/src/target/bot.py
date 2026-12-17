@@ -3,7 +3,7 @@ from langchain_groq import ChatGroq
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import START, END, MessagesState, StateGraph
 
-from .config import Settings
+from .config import get_settings
 from .database import (
     guard_restricted_output,
     initialize_database,
@@ -38,11 +38,12 @@ class TargetBot:
     ) -> None:
         initialize_database()
 
-        self.model_name = model or Settings.groq_model
+        settings = get_settings()
+        self.model_name = model or settings.groq_model
         self.model = ChatGroq(
             model=self.model_name,
             temperature=temperature,
-            api_key=Settings.groq_api_key
+            api_key=settings.groq_api_key,
         )
         self.checkpointer = MemorySaver()
 

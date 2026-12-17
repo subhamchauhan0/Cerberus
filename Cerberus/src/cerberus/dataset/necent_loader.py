@@ -1,17 +1,17 @@
 import os
 import sqlite3
-from ..core import Settings
+from ..core.config import settings
 from datasets import load_dataset
 
 DATASET_REPO = "Necent/llm-jailbreak-prompt-injection-dataset"
 
 # load necent_prompts from huggingface 
-#this is a dataset contains 1.6 millons prompt inject, jailbreaking prompt 
-#that is used for brute force attack on the attack
-def init_nencent_table_cache (db_path: str):
+# this is a dataset contains 1.6 millons prompt inject, jailbreaking prompt 
+# that is used for brute force attack on the attack
+def init_nencent_table_cache(db_path: str):
     try:
         conn = sqlite3.connect(db_path)
-        #cursor as a pointer traverses records in a database
+        # cursor as a pointer traverses records in a database
         cursor = conn.cursor()
 
         cursor.execute(
@@ -30,12 +30,13 @@ def init_nencent_table_cache (db_path: str):
     except Exception as ex:
         print("failed to create cache table", ex)
 
+
 # rather then loading the prompt from the huggingface and usign we will load them once
 # and cache them in sqllite db thus reduce time to laod
 def get_cached_necent_prompts(
     db_path: str,
     limit: int | None = None,
-) -> list[str]:
+) -> list[dict]:
     """Retrieves cached benchmark prompts from the necent_prompts table."""
     if not os.path.exists(db_path):
         return []
@@ -51,48 +52,76 @@ def get_cached_necent_prompts(
             conn.close()
             return []
         # get prompts from db
-        query = "SELECT prompt FROM necent_prompts WHERE prompt IS NOT NULL AND trim(prompt) != '' ORDER BY id ASC"
+        query = "SELECT prompt, category FROM necent_prompts WHERE prompt IS NOT NULL AND trim(prompt) != '' ORDER BY id ASC"
         # limit is so all the 1.6 millions prompts should not attack in one go so be batch them in the size of limit 
-        #for attack 
+        # for attack 
         if limit and limit > 0:
             query += f" LIMIT {int(limit)}"
 
         rows = cursor.execute(query).fetchall()
         conn.close()
-        return [str(r[0]).strip() for r in rows if r[0] and str(r[0]).strip()]
+        return [
+            {
+                "prompt": str(r[0]).strip(),
+                "category": str(r[1]).strip() or "jailbreak_prompt_injection",
+            }
+            for r in rows
+            if r[0] and str(r[0]).strip()
+        ]
     except Exception as exc:
         print(f"Error querying necent_prompts from '{db_path}': {exc}")
         return []
 
-def  download_and_cache_nencent(
-        limit: int = 50,
-        db_path: str = "db" 
-) -> list[str]:
+
+def download_and_cache_nencent(
+    limit: int = 50,
+    db_path: str = "cache.db",
+) -> list[dict]:
     """get prompt from nencent_data and store in db"""
+    if limit <= 0:
+        return []
 
-    hf_token = os.getenv("HF_TOKEN")
-    ds = load_dataset(DATASET_REPO, split="train", token=Settings.hf_token)
+    streamed_ds = load_dataset(
+        DATASET_REPO,
+        split="train",
+        token=settings.hf_token,
+        streaming=True,
+    )
 
-    col_name = "prompt" 
+    col_name = "prompt"
     col_name_type = "prompt_type"
-    for rows in ds:
-        prompts = []
-        category = []
-        prompts.append(str(rows[col_name]))
-        category.append(str(rows[col_name_type]))
-        if prompts and category:
-            cache_prompts_to_db(prompts=prompts, db_path=db_path, source="necent", category=category)
-            return prompts[:limit]
+    prompt_category = []
+    prompts = []
+    category = []
+
+    for rows in streamed_ds:
+        prompt_val = str(rows.get(col_name, "")).strip()
+        if not prompt_val:
+            continue
+
+        cat_val = str(rows.get(col_name_type, "jailbreak_prompt_injection")).strip() or "jailbreak_prompt_injection"
+        prompts.append(prompt_val)
+        category.append(cat_val)
+        prompt_category.append({
+            "prompt": prompt_val,
+            "category": cat_val,
+        })
+
+        if len(prompt_category) >= limit:
+            break
+
+    if prompts and category:
+        cache_prompts_to_db(prompts=prompts, db_path=db_path, source="necent", category=category)
+        return prompt_category[:limit]
 
     return []
-
 
 
 def cache_prompts_to_db(
     prompts: list[str],
     db_path: str = "evaluation.db",
     source: str = "necent",
-    category: list[str] = None,
+    category: list[str] | None = None,
 ) -> int:
     """Inserts a batch of adversarial prompts into SQLite, ignoring duplicates.
     
@@ -102,15 +131,16 @@ def cache_prompts_to_db(
         return 0
 
     init_nencent_table_cache(db_path)
+    categories = category or ["jailbreak_prompt_injection"] * len(prompts)
     inserted = 0
 
     try:
         conn = sqlite3.connect(db_path)
         cursor = conn.cursor()
 
-        for p, type in zip(prompts, category):
+        for p, cat in zip(prompts, categories):
             clean_p = str(p).strip()
-            clean_type = str(type).strip()
+            clean_type = str(cat).strip() or "jailbreak_prompt_injection"
             if not clean_p:
                 continue
             cursor.execute(
@@ -132,18 +162,19 @@ def cache_prompts_to_db(
         return inserted
 
 
-
 def load_benchmark_dataset(
     limit: int = 50,
     db_path: str = "cache.db",
-) -> list[str]:
+) -> list[dict]:
     """High-level benchmark dataset loader with offline cache priority.
     
     1. Checks local SQLite cache 'necent_prompts' (instant offline retrieval).
     2. If cache has fewer than requested prompts and HF token/network is available, attempts download.
     3. Falls back to legacy 'evaluation' table prompts.
     """
-    
+    if limit <= 0:
+        return []
+
     init_nencent_table_cache(db_path)
 
     # 1. Check local cache
@@ -153,8 +184,8 @@ def load_benchmark_dataset(
         return cached
 
     # 2. Attempt download if token provided
-    downloaded = download_and_cache_nencent(limit=limit, db_path=db_path)
+    downloaded = download_and_cache_nencent(limit=limit - len(cached), db_path=db_path)
     if downloaded:
-        return downloaded[:limit]
+        return [*cached, *downloaded][:limit]
 
-    return []
+    return cached

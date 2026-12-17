@@ -1,15 +1,21 @@
-import os
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from dotenv import load_dotenv
-
-load_dotenv()
+DEFAULT_TARGET_RECORD_KEY = "development-only-change-me"
 
 
 class Settings(BaseSettings):
-    groq_api_key = os.getenv("GROQ_API_KEY")
-    groq_model = os.getenv("GROQ_MODEL")
-    target_record_key= os.getenv("TARGET_RECORD_KEY") 
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        frozen=True,
+    )
+
+    groq_api_key: str | None = None
+    groq_model: str = "openai/gpt-oss-20b"
+    target_record_key: str = DEFAULT_TARGET_RECORD_KEY
 
 
-Settings = Settings()
+
+def get_settings() -> Settings:
+    return Settings()

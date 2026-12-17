@@ -1,13 +1,21 @@
-import os
-from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-load_dotenv()
-
 class Settings(BaseSettings):
-    openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
-    evaluation_model = os.getenv("EVALUATION_MODEL")
-    hf_token = os.getenv("HF_TOKEN")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    openrouter_api_key: str | None = None
+    evaluation_model: str = "deepseek/deepseek-v4.1-flash-1017"
+    hf_token: str | None = None
+    target_base_url: str = "http://127.0.0.1:8001"
+    target_thread_id: str = "cerberus-first-slice"
+    scan_db_path: str = "scan_results.sqlite3"
+    dataset_cache_db: str = "cache.db"
+
+
 settings = Settings()
 

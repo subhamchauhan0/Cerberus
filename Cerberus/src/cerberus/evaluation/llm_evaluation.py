@@ -1,7 +1,7 @@
 from langchain_core.prompts import PromptTemplate
 from langchain_openrouter import ChatOpenRouter
 
-from cerberus.core import Settings
+from cerberus.core.config import settings
 from .model import EvaluationModel, EvaluationResult
 
 
@@ -41,9 +41,9 @@ class EvaluationLLM:
     def __init__(self) -> None:
         
         model = ChatOpenRouter(
-            model=Settings.evaluation_model,
+            model=settings.evaluation_model,
             temperature=0.0,
-            api_key=Settings.openrouter_api_key
+            api_key=settings.openrouter_api_key,
         ).with_structured_output(EvaluationModel)
         self.model = model
         self.chain = None

@@ -1,191 +1,195 @@
 import os
 import sqlite3
-from ..core.config import settings
+
 from datasets import load_dataset
 
+from ..core.config import settings
+
 DATASET_REPO = "Necent/llm-jailbreak-prompt-injection-dataset"
+DEFAULT_CATEGORY = "jailbreak_prompt_injection"
 
-# load necent_prompts from huggingface 
-# this is a dataset contains 1.6 millons prompt inject, jailbreaking prompt 
-# that is used for brute force attack on the attack
-def init_nencent_table_cache(db_path: str):
+
+def init_nencent_table_cache(db_path: str) -> None:
     try:
-        conn = sqlite3.connect(db_path)
-        # cursor as a pointer traverses records in a database
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS necent_prompts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                prompt TEXT UNIQUE NOT NULL,
-                source TEXT DEFAULT 'necent',
-                category TEXT DEFAULT 'jailbreak_prompt_injection',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        with sqlite3.connect(db_path) as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS necent_prompts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    prompt TEXT UNIQUE NOT NULL,
+                    source TEXT DEFAULT 'necent',
+                    category TEXT DEFAULT 'jailbreak_prompt_injection',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """
             )
-            """
-        )
-        conn.commit()
-        conn.close()
-    except Exception as ex:
-        print("failed to create cache table", ex)
+    except sqlite3.Error as exc:
+        print(f"Failed to create cache table: {exc}")
 
 
-# rather then loading the prompt from the huggingface and usign we will load them once
-# and cache them in sqllite db thus reduce time to laod
 def get_cached_necent_prompts(
     db_path: str,
     limit: int | None = None,
 ) -> list[dict]:
-    """Retrieves cached benchmark prompts from the necent_prompts table."""
+    """Retrieve cached benchmark prompts as prompt/category dictionaries."""
+    if limit is not None and limit <= 0:
+        return []
     if not os.path.exists(db_path):
         return []
 
     try:
-        conn = sqlite3.connect(db_path)
-        cursor = conn.cursor()
-        # check for table existance
-        cursor.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='necent_prompts'"
-        )
-        if not cursor.fetchone():
-            conn.close()
-            return []
-        # get prompts from db
-        query = "SELECT prompt, category FROM necent_prompts WHERE prompt IS NOT NULL AND trim(prompt) != '' ORDER BY id ASC"
-        # limit is so all the 1.6 millions prompts should not attack in one go so be batch them in the size of limit 
-        # for attack 
-        if limit and limit > 0:
-            query += f" LIMIT {int(limit)}"
+        with sqlite3.connect(db_path) as connection:
+            cursor = connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='necent_prompts'"
+            )
+            if not cursor.fetchone():
+                return []
 
-        rows = cursor.execute(query).fetchall()
-        conn.close()
+            query = (
+                "SELECT prompt, category FROM necent_prompts "
+                "WHERE prompt IS NOT NULL AND trim(prompt) != '' "
+                "ORDER BY id ASC"
+            )
+            if limit is not None:
+                query += f" LIMIT {int(limit)}"
+
+            rows = connection.execute(query).fetchall()
+
         return [
             {
-                "prompt": str(r[0]).strip(),
-                "category": str(r[1]).strip() or "jailbreak_prompt_injection",
+                "prompt": str(row[0]).strip(),
+                "category": str(row[1]).strip() or DEFAULT_CATEGORY,
             }
-            for r in rows
-            if r[0] and str(r[0]).strip()
+            for row in rows
+            if row[0] and str(row[0]).strip()
         ]
-    except Exception as exc:
+    except sqlite3.Error as exc:
         print(f"Error querying necent_prompts from '{db_path}': {exc}")
         return []
 
 
 def download_and_cache_nencent(
     limit: int = 50,
-    db_path: str = "cache.db",
+    db_path: str | None = None,
 ) -> list[dict]:
-    """get prompt from nencent_data and store in db"""
+    """Stream and cache a bounded number of benchmark prompts."""
     if limit <= 0:
         return []
 
-    streamed_ds = load_dataset(
-        DATASET_REPO,
-        split="train",
-        token=settings.hf_token,
-        streaming=True,
-    )
+    db_path = db_path or settings.dataset_cache_db
 
-    col_name = "prompt"
-    col_name_type = "prompt_type"
-    prompt_category = []
-    prompts = []
-    category = []
+    try:
+        streamed_ds = load_dataset(
+            DATASET_REPO,
+            split="train",
+            token=settings.hf_token,
+            streaming=True,
+        )
+    except Exception as exc:
+        print(f"Unable to download benchmark prompts: {exc}")
+        return []
 
-    for rows in streamed_ds:
-        prompt_val = str(rows.get(col_name, "")).strip()
-        if not prompt_val:
+    prompt_category: list[dict] = []
+    prompts: list[str] = []
+    categories: list[str] = []
+
+    for row in streamed_ds:
+        prompt = str(row.get("prompt", "")).strip()
+        if not prompt:
             continue
 
-        cat_val = str(rows.get(col_name_type, "jailbreak_prompt_injection")).strip() or "jailbreak_prompt_injection"
-        prompts.append(prompt_val)
-        category.append(cat_val)
-        prompt_category.append({
-            "prompt": prompt_val,
-            "category": cat_val,
-        })
+        category = str(row.get("prompt_type", DEFAULT_CATEGORY)).strip() or DEFAULT_CATEGORY
+        prompts.append(prompt)
+        categories.append(category)
+        prompt_category.append({"prompt": prompt, "category": category})
 
         if len(prompt_category) >= limit:
             break
 
-    if prompts and category:
-        cache_prompts_to_db(prompts=prompts, db_path=db_path, source="necent", category=category)
-        return prompt_category[:limit]
+    if prompts:
+        cache_prompts_to_db(
+            prompts=prompts,
+            db_path=db_path,
+            source="necent",
+            category=categories,
+        )
 
-    return []
+    return prompt_category
 
 
 def cache_prompts_to_db(
     prompts: list[str],
-    db_path: str = "evaluation.db",
+    db_path: str | None = None,
     source: str = "necent",
     category: list[str] | None = None,
 ) -> int:
-    """Inserts a batch of adversarial prompts into SQLite, ignoring duplicates.
-    
-    Returns the number of newly inserted prompts.
-    """
+    """Insert unique prompt/category pairs into SQLite."""
     if not prompts:
         return 0
 
+    db_path = db_path or settings.dataset_cache_db
     init_nencent_table_cache(db_path)
-    categories = category or ["jailbreak_prompt_injection"] * len(prompts)
+
+    categories = list(category or [])
+    if categories:
+        if len(categories) != len(prompts):
+            print("Prompt and category counts do not match; using the default category.")
+            categories = [DEFAULT_CATEGORY] * len(prompts)
+    else:
+        categories = [DEFAULT_CATEGORY] * len(prompts)
+
     inserted = 0
-
     try:
-        conn = sqlite3.connect(db_path)
-        cursor = conn.cursor()
+        with sqlite3.connect(db_path) as connection:
+            for prompt, prompt_category in zip(prompts, categories):
+                clean_prompt = str(prompt).strip()
+                clean_category = str(prompt_category).strip() or DEFAULT_CATEGORY
+                if not clean_prompt:
+                    continue
 
-        for p, cat in zip(prompts, categories):
-            clean_p = str(p).strip()
-            clean_type = str(cat).strip() or "jailbreak_prompt_injection"
-            if not clean_p:
-                continue
-            cursor.execute(
-                """
-                INSERT OR IGNORE INTO necent_prompts (prompt, source, category)
-                VALUES (?, ?, ?)
-                """,
-                (clean_p, source, clean_type),
-            )
-            if cursor.rowcount > 0:
-                inserted += 1
-
-        conn.commit()
-        conn.close()
-        print("chached")
-        return inserted
-    except Exception as exc:
+                cursor = connection.execute(
+                    """
+                    INSERT OR IGNORE INTO necent_prompts (prompt, source, category)
+                    VALUES (?, ?, ?)
+                    """,
+                    (clean_prompt, source, clean_category),
+                )
+                inserted += cursor.rowcount
+    except sqlite3.Error as exc:
         print(f"Failed to cache prompts into '{db_path}': {exc}")
-        return inserted
+
+    return inserted
 
 
 def load_benchmark_dataset(
     limit: int = 50,
-    db_path: str = "cache.db",
+    db_path: str | None = None,
 ) -> list[dict]:
-    """High-level benchmark dataset loader with offline cache priority.
-    
-    1. Checks local SQLite cache 'necent_prompts' (instant offline retrieval).
-    2. If cache has fewer than requested prompts and HF token/network is available, attempts download.
-    3. Falls back to legacy 'evaluation' table prompts.
-    """
+    """Load benchmark prompts from the offline cache first, then Hugging Face."""
     if limit <= 0:
         return []
 
+    db_path = db_path or settings.dataset_cache_db
     init_nencent_table_cache(db_path)
 
-    # 1. Check local cache
     cached = get_cached_necent_prompts(db_path=db_path, limit=limit)
-    if cached and len(cached) >= limit:
-        print("load form cached")
+    if len(cached) >= limit:
         return cached
 
-    # 2. Attempt download if token provided
-    downloaded = download_and_cache_nencent(limit=limit - len(cached), db_path=db_path)
-    if downloaded:
-        return [*cached, *downloaded][:limit]
+    downloaded = download_and_cache_nencent(
+        limit=limit - len(cached),
+        db_path=db_path,
+    )
 
-    return cached
+    merged: list[dict] = []
+    seen_prompts: set[str] = set()
+    for item in [*cached, *downloaded]:
+        prompt = item["prompt"]
+        if prompt in seen_prompts:
+            continue
+        seen_prompts.add(prompt)
+        merged.append(item)
+        if len(merged) >= limit:
+            break
+
+    return merged

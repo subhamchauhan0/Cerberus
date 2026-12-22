@@ -56,7 +56,7 @@ class SandboxTargetAdapter:
     # Automatically calls await obj.__aexit__(...) when the block finishes—even if an 
     # error/exception occurs inside the block.
 
-    async def __aenter__(self) -> SandboxTargetAdapter:
+    async def __aenter__(self) :
         if self._client is None:
             self._client = httpx.AsyncClient(
                 timeout=httpx.Timeout(self.timeout_seconds),
